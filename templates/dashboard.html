@@ -4,12 +4,54 @@
 <h2>歡迎，{{ current_user.Name }}</h2>
 <p>單位：{{ current_user.Unit }}｜職稱：{{ current_user.Title }}</p>
 
+{% if allowed_ann_types %}
+<details style="border: 1px solid #ddd; padding: 12px; border-radius: 6px; margin-bottom: 20px;">
+    <summary style="cursor: pointer; font-weight: bold;">＋ 發布新公告</summary>
+    <form method="post" action="{{ url_for('create_announcement') }}"
+        style="margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;">
+        <div>
+            <label>公告編號（AnnouncementID）*</label><br>
+            <input type="text" name="announcement_id" required placeholder="例如 ANN-003">
+        </div>
+        <div>
+            <label>發布日期 *</label><br>
+            <input type="date" name="post_date" value="{{ today }}" required>
+        </div>
+        <div>
+            <label>公告類型 *</label><br>
+            <select name="ann_type" required>
+                {% for t in allowed_ann_types %}
+                <option value="{{ t }}">{{ t }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div style="grid-column: 1 / -1;">
+            <label>公告標題 *</label><br>
+            <input type="text" name="title" style="width: 100%; max-width: 520px;" required placeholder="請輸入公告標題">
+        </div>
+        <div style="grid-column: 1 / -1;">
+            <label>公告內容 *</label><br>
+            <textarea name="content" rows="3" style="width: 100%; max-width: 520px;" required
+                placeholder="請輸入公告內容"></textarea>
+        </div>
+        <div style="grid-column: 1 / -1;">
+            <button type="submit">送出公告</button>
+        </div>
+    </form>
+</details>
+{% endif %}
+
 <h3>最新公告</h3>
 {% if announcements %}
 {% for ann in announcements %}
 <article style="border: 1px solid #e5e7eb; padding: 12px; border-radius: 6px; margin-bottom: 10px;">
     <strong>[{{ ann.Type }}] {{ ann.Title }}</strong>
-    <div><small>發布日期：{{ ann.PostDate }}｜編號：{{ ann.AnnouncementID }}</small></div>
+    <div>
+        <small>
+            發布日期：{{ ann.PostDate }}｜編號：{{ ann.AnnouncementID }}
+            ｜發布者：{{ ann.AdminName or ann.DisposalName or "系統" }}
+        </small>
+    </div>
     <p>{{ ann.Content }}</p>
 </article>
 {% endfor %}

@@ -121,20 +121,90 @@ def logout():
     flash("已登出系統。", "info")
     return redirect(url_for("login"))
 
-
+#公告發布與管理
 @app.route("/dashboard")
 @login_required
 def dashboard():
+    user = current_user()
     announcements = db.query_all(
         """
-        SELECT AnnouncementID, PostDate, Type, Title, Content
-        FROM ANNOUNCEMENT
-        ORDER BY PostDate DESC, AnnouncementID DESC
+        SELECT a.AnnouncementID, a.PostDate, a.Type, a.Title, a.Content,
+               u_adm.Name AS AdminName, u_disp.Name AS DisposalName
+        FROM ANNOUNCEMENT a
+        LEFT JOIN USER u_adm ON a.AdminID = u_adm.UserID
+        LEFT JOIN USER u_disp ON a.DisposalStaffID = u_disp.UserID
+        ORDER BY a.PostDate DESC, a.AnnouncementID DESC
         """
     )
-    return render_template("dashboard.html", announcements=announcements)
+    return render_template(
+        "dashboard.html",
+        announcements=announcements,
+        allowed_ann_types=get_allowed_announcement_types(user["roles"]),
+        today=date.today().isoformat(),
+    )
+
+ADMIN_ANN_TYPES = ("抽查時程", "其他")
+DISPOSAL_ANN_TYPES = ("報廢庫房開放", "其他")
 
 
+def get_allowed_announcement_types(roles: list[str]) -> list[str]:
+    allowed = []
+    if "EQUIPMENT_ADMIN" in roles:
+        for t in ADMIN_ANN_TYPES:
+            if t not in allowed:
+                allowed.append(t)
+    if "DISPOSAL_STAFF" in roles:
+        for t in DISPOSAL_ANN_TYPES:
+            if t not in allowed:
+                allowed.append(t)
+    return allowed
+
+
+@app.route("/announcements/create", methods=["POST"])
+@login_required
+def create_announcement():
+    user = current_user()
+    roles = user["roles"]
+    allowed_types = get_allowed_announcement_types(roles)
+
+    if not allowed_types:
+        flash("你的帳號身分無法發布公告。", "danger")
+        return redirect(url_for("dashboard"))
+
+    announcement_id = request.form.get("announcement_id", "").strip()
+    post_date = request.form.get("post_date", "").strip() or date.today().isoformat()
+    ann_type = request.form.get("ann_type", "").strip()
+    title = request.form.get("title", "").strip()
+    content = request.form.get("content", "").strip()
+
+    if not all([announcement_id, post_date, ann_type, title, content]):
+        flash("請完整填寫公告編號、發布日期、類型、標題與內容。", "warning")
+        return redirect(url_for("dashboard"))
+
+    if ann_type not in allowed_types:
+        flash(f"你的角色無法發布「{ann_type}」類型的公告。", "danger")
+        return redirect(url_for("dashboard"))
+
+    admin_id = user["UserID"] if ("EQUIPMENT_ADMIN" in roles and ann_type in ADMIN_ANN_TYPES) else None
+    disposal_id = None if admin_id else (user["UserID"] if "DISPOSAL_STAFF" in roles else None)
+
+    try:
+        db.execute_sql(
+            """
+            INSERT INTO ANNOUNCEMENT (
+                AnnouncementID, PostDate, Type, Title, Content, DisposalStaffID, AdminID
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (announcement_id, post_date, ann_type, title, content, disposal_id, admin_id),
+        )
+        flash(f"已發布公告「{title}」。", "success")
+    except Exception as e:
+        flash(f"發布公告失敗：{e}", "danger")
+
+    return redirect(url_for("dashboard"))
+
+
+#設備管理
 ALLOWED_EQUIPMENT_STATUSES = ("使用中", "抽查異常", "報廢申請中", "已報廢")
 
 
