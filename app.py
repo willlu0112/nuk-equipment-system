@@ -135,18 +135,164 @@ def dashboard():
     return render_template("dashboard.html", announcements=announcements)
 
 
-@app.route("/equipment")
-@roles_required("EQUIPMENT_ADMIN", "FACULTY_STAFF")
-def equipment_list():
-    rows = db.query_all(
+ALLOWED_EQUIPMENT_STATUSES = ("使用中", "抽查異常", "報廢申請中", "已報廢")
+
+
+def get_faculty_options():
+    return db.query_all(
         """
-        SELECT e.PropertyNo, e.Name, e.Location, e.BelongingUnit, e.Status, u.Name AS CustodianName
-        FROM EQUIPMENT e
-        LEFT JOIN USER u ON e.CustodianID = u.UserID
-        ORDER BY e.PropertyNo
+        SELECT u.UserID, u.Name, u.Unit
+        FROM FACULTY_STAFF fs
+        JOIN USER u ON fs.UserID = u.UserID
+        ORDER BY u.UserID
         """
     )
-    return render_template("placeholder_module.html", title="設備查詢與管理", items=rows)
+
+
+@app.route("/equipment", methods=["GET", "POST"])
+@roles_required("EQUIPMENT_ADMIN", "FACULTY_STAFF")
+def equipment_list():
+    user = current_user()
+    can_manage = "EQUIPMENT_ADMIN" in user["roles"]
+
+    if request.method == "POST":
+        if not can_manage:
+            flash("只有設備管理人員可以新增設備。", "danger")
+            return redirect(url_for("equipment_list"))
+
+        property_no = request.form.get("property_no", "").strip()
+        name = request.form.get("name", "").strip()
+        purchase_date = request.form.get("purchase_date", "").strip()
+        location = request.form.get("location", "").strip()
+        belonging_unit = request.form.get("belonging_unit", "").strip()
+        funding_source = request.form.get("funding_source", "").strip()
+        status = request.form.get("status", "使用中").strip()
+        custodian_id = request.form.get("custodian_id", "").strip()
+
+        try:
+            useful_life = int(request.form.get("useful_life", "0"))
+        except ValueError:
+            useful_life = 0
+
+        if not all([property_no, name, purchase_date, location, belonging_unit, funding_source, custodian_id]):
+            flash("請完整填寫所有必填欄位。", "warning")
+            return redirect(url_for("equipment_list"))
+
+        if status not in ALLOWED_EQUIPMENT_STATUSES:
+            flash("設備狀態不合法。", "danger")
+            return redirect(url_for("equipment_list"))
+
+        if useful_life <= 0:
+            flash("耐用年限必須是大於 0 的整數。", "warning")
+            return redirect(url_for("equipment_list"))
+
+        try:
+            db.execute_sql(
+                """
+                INSERT INTO EQUIPMENT (
+                    PropertyNo, Name, PurchaseDate, Location, BelongingUnit,
+                    FundingSource, Status, UsefulLife, CustodianID
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    property_no, name, purchase_date, location, belonging_unit,
+                    funding_source, status, useful_life, custodian_id,
+                ),
+            )
+            flash(f"已新增設備「{property_no} - {name}」。", "success")
+        except Exception as e:
+            flash(f"新增設備失敗：{e}", "danger")
+
+        return redirect(url_for("equipment_list"))
+
+    keyword = request.args.get("q", "").strip()
+    status_filter = request.args.get("status", "").strip()
+
+    sql = """
+        SELECT e.PropertyNo, e.Name, e.PurchaseDate, e.Location,
+               e.BelongingUnit, e.FundingSource, e.Status, e.UsefulLife,
+               e.CustodianID, u.Name AS CustodianName
+        FROM EQUIPMENT e
+        LEFT JOIN USER u ON e.CustodianID = u.UserID
+        WHERE 1=1
+    """
+    params = []
+
+    if keyword:
+        sql += " AND (e.PropertyNo LIKE %s OR e.Name LIKE %s OR e.Location LIKE %s OR e.BelongingUnit LIKE %s)"
+        like_q = f"%{keyword}%"
+        params.extend([like_q, like_q, like_q, like_q])
+
+    if status_filter in ALLOWED_EQUIPMENT_STATUSES:
+        sql += " AND e.Status = %s"
+        params.append(status_filter)
+
+    sql += " ORDER BY e.PropertyNo"
+
+    rows = db.query_all(sql, params)
+    faculty_options = get_faculty_options()
+
+    return render_template(
+        "equipment.html",
+        items=rows,
+        can_manage=can_manage,
+        statuses=ALLOWED_EQUIPMENT_STATUSES,
+        faculty_options=faculty_options,
+        keyword=keyword,
+        status_filter=status_filter,
+    )
+
+
+@app.route("/equipment/<property_no>/update", methods=["POST"])
+@roles_required("EQUIPMENT_ADMIN")
+def update_equipment(property_no):
+    name = request.form.get("name", "").strip()
+    location = request.form.get("location", "").strip()
+    belonging_unit = request.form.get("belonging_unit", "").strip()
+    funding_source = request.form.get("funding_source", "").strip()
+    status = request.form.get("status", "").strip()
+    custodian_id = request.form.get("custodian_id", "").strip()
+
+    try:
+        useful_life = int(request.form.get("useful_life", "0"))
+    except ValueError:
+        useful_life = 0
+
+    if not all([name, location, belonging_unit, funding_source, custodian_id]):
+        flash("請完整填寫設備修改欄位。", "warning")
+        return redirect(url_for("equipment_list"))
+
+    if status not in ALLOWED_EQUIPMENT_STATUSES:
+        flash("設備狀態不合法。", "danger")
+        return redirect(url_for("equipment_list"))
+
+    if useful_life <= 0:
+        flash("耐用年限必須是大於 0 的整數。", "warning")
+        return redirect(url_for("equipment_list"))
+
+    try:
+        affected = db.execute_sql(
+            """
+            UPDATE EQUIPMENT
+            SET Name = %s,
+                Location = %s,
+                BelongingUnit = %s,
+                FundingSource = %s,
+                Status = %s,
+                UsefulLife = %s,
+                CustodianID = %s
+            WHERE PropertyNo = %s
+            """,
+            (name, location, belonging_unit, funding_source, status, useful_life, custodian_id, property_no),
+        )
+        if affected:
+            flash(f"已更新設備「{property_no}」資料。", "success")
+        else:
+            flash(f"找不到財產編號「{property_no}」。", "warning")
+    except Exception as e:
+        flash(f"更新設備失敗：{e}", "danger")
+
+    return redirect(url_for("equipment_list"))
 
 
 @app.route("/inspections")

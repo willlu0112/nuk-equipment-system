@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}設備管理 - 高大設備管理系統{% endblock %}
+{% block content %}
+<h2>設備查詢與管理</h2>
+
+<form method="get" style="margin-bottom: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+    <input type="text" name="q" value="{{ keyword }}" placeholder="搜尋財產編號/名稱/位置/單位">
+    <select name="status">
+        <option value="">全部狀態</option>
+        {% for st in statuses %}
+        <option value="{{ st }}" {% if status_filter==st %}selected{% endif %}>{{ st }}</option>
+        {% endfor %}
+    </select>
+    <button type="submit">查詢</button>
+    <a href="{{ url_for('equipment_list') }}">清除條件</a>
+</form>
+
+{% if can_manage %}
+<details style="border: 1px solid #ddd; padding: 12px; border-radius: 6px; margin-bottom: 20px;">
+    <summary style="cursor: pointer; font-weight: bold;">＋ 新增設備</summary>
+    <form method="post"
+        style="margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;">
+        <div>
+            <label>財產編號（PropertyNo）*</label><br>
+            <input type="text" name="property_no" required placeholder="例如 EQ-115-001">
+        </div>
+        <div>
+            <label>設備名稱 *</label><br>
+            <input type="text" name="name" required placeholder="例如 投影機">
+        </div>
+        <div>
+            <label>購置日期 *</label><br>
+            <input type="date" name="purchase_date" required>
+        </div>
+        <div>
+            <label>存放位置 *</label><br>
+            <input type="text" name="location" required placeholder="例如 理學院 101">
+        </div>
+        <div>
+            <label>所屬單位 *</label><br>
+            <input type="text" name="belonging_unit" required placeholder="例如 資訊工程學系">
+        </div>
+        <div>
+            <label>經費來源 *</label><br>
+            <input type="text" name="funding_source" required placeholder="例如 校務基金">
+        </div>
+        <div>
+            <label>狀態 *</label><br>
+            <select name="status" required>
+                {% for st in statuses %}
+                <option value="{{ st }}">{{ st }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div>
+            <label>耐用年限（年）*</label><br>
+            <input type="number" name="useful_life" min="1" value="5" required>
+        </div>
+        <div>
+            <label>保管人（教職員）*</label><br>
+            <select name="custodian_id" required>
+                {% for f in faculty_options %}
+                <option value="{{ f.UserID }}">{{ f.UserID }} - {{ f.Name }}（{{ f.Unit }}）</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div style="grid-column: 1 / -1;">
+            <button type="submit">送出新增</button>
+        </div>
+    </form>
+</details>
+{% endif %}
+
+{% if items %}
+<table>
+    <thead>
+        <tr>
+            <th>財產編號</th>
+            <th>名稱</th>
+            <th>購置日期</th>
+            <th>位置</th>
+            <th>所屬單位</th>
+            <th>經費來源</th>
+            <th>狀態</th>
+            <th>年限</th>
+            <th>保管人</th>
+            {% if can_manage %}<th>快速修改</th>{% endif %}
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in items %}
+        <tr>
+            <td>{{ row.PropertyNo }}</td>
+            <td>{{ row.Name }}</td>
+            <td>{{ row.PurchaseDate }}</td>
+            <td>{{ row.Location }}</td>
+            <td>{{ row.BelongingUnit }}</td>
+            <td>{{ row.FundingSource }}</td>
+            <td>{{ row.Status }}</td>
+            <td>{{ row.UsefulLife }}</td>
+            <td>{{ row.CustodianName or row.CustodianID }}</td>
+            {% if can_manage %}
+            <td>
+                <form method="post" action="{{ url_for('update_equipment', property_no=row.PropertyNo) }}"
+                    style="display: flex; flex-direction: column; gap: 4px;">
+                    <input type="text" name="name" value="{{ row.Name }}" required>
+                    <input type="text" name="location" value="{{ row.Location }}" required>
+                    <input type="text" name="belonging_unit" value="{{ row.BelongingUnit }}" required>
+                    <input type="text" name="funding_source" value="{{ row.FundingSource }}" required>
+                    <select name="status">
+                        {% for st in statuses %}
+                        <option value="{{ st }}" {% if row.Status==st %}selected{% endif %}>{{ st }}</option>
+                        {% endfor %}
+                    </select>
+                    <input type="number" name="useful_life" min="1" value="{{ row.UsefulLife }}" required>
+                    <select name="custodian_id">
+                        {% for f in faculty_options %}
+                        <option value="{{ f.UserID }}" {% if row.CustodianID==f.UserID %}selected{% endif %}>
+                            {{ f.UserID }} - {{ f.Name }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit">儲存修改</button>
+                </form>
+            </td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>查無符合條件的設備資料。</p>
+{% endif %}
+{% endblock %}
