@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}系統首頁 - 高大設備管理系統{% endblock %}
+{% block content %}
+<h2>歡迎，{{ current_user.Name }}</h2>
+<p>單位：{{ current_user.Unit }}｜職稱：{{ current_user.Title }}</p>
+
+<h3>最新公告</h3>
+{% if announcements %}
+{% for ann in announcements %}
+<article style="border: 1px solid #e5e7eb; padding: 12px; border-radius: 6px; margin-bottom: 10px;">
+    <strong>[{{ ann.Type }}] {{ ann.Title }}</strong>
+    <div><small>發布日期：{{ ann.PostDate }}｜編號：{{ ann.AnnouncementID }}</small></div>
+    <p>{{ ann.Content }}</p>
+</article>
+{% endfor %}
+{% else %}
+<p>目前尚無公告。</p>
+{% endif %}
+{% endblock %}

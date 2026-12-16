@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}系統登入 - 高大設備管理系統{% endblock %}
+{% block content %}
+<h2>系統登入</h2>
+<form method="post">
+    <p>
+        <label for="user_id">使用者編號（UserID）：</label>
+        <input id="user_id" name="user_id" type="text" required placeholder="例如 A001、D001、F001">
+        <button type="submit">登入</button>
+    </p>
+</form>
+<p><small>測試帳號：<code>A001</code>（設備管理員）、<code>D001</code>（報廢承辦人）、<code>F001</code> / <code>F002</code>（教職員）</small></p>
+{% endblock %}
