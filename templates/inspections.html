@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}巡檢與缺失改善 - 高大設備管理系統{% endblock %}
+{% block content %}
+<h2>設備巡檢與缺失改善</h2>
+
+<details open style="border: 1px solid #ddd; padding: 12px; border-radius: 6px; margin-bottom: 20px;">
+    <summary style="cursor: pointer; font-weight: bold;">＋ 新增巡檢紀錄</summary>
+    <form method="post"
+        style="margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;">
+        <div>
+            <label>巡檢編號（InspectionID）*</label><br>
+            <input type="text" name="inspection_id" required placeholder="例如 INSP-002">
+        </div>
+        <div>
+            <label>巡檢日期 *</label><br>
+            <input type="date" name="inspect_date" required>
+        </div>
+        <div>
+            <label>巡檢設備 *</label><br>
+            <select name="property_no" required>
+                {% for eq in equipment_options %}
+                <option value="{{ eq.PropertyNo }}">{{ eq.PropertyNo }} - {{ eq.Name }}（{{ eq.Location }}）</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div>
+            <label>巡檢結果 *</label><br>
+            <select name="result" required>
+                {% for r in results %}
+                <option value="{{ r }}">{{ r }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div style="grid-column: 1 / -1;">
+            <label>缺失說明（若選「有缺失」請填寫）</label><br>
+            <input type="text" name="def_description" style="width: 100%; max-width: 520px;"
+                placeholder="例如 螢幕閃爍或電源線破損">
+        </div>
+        <div style="grid-column: 1 / -1;">
+            <button type="submit">送出巡檢紀錄</button>
+        </div>
+    </form>
+</details>
+
+<h3>巡檢紀錄與缺失項目</h3>
+{% if inspections %}
+{% for insp in inspections %}
+{% set items = def_by_insp.get(insp.InspectionID, []) %}
+<div style="border: 1px solid #ccc; border-radius: 6px; padding: 14px; margin-bottom: 16px;">
+    <div style="display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 8px;">
+        <strong>{{ insp.InspectionID }}</strong>
+        <span>日期：{{ insp.InspectDate }}</span>
+        <span>設備：{{ insp.PropertyNo }}（{{ insp.EquipmentName }}）</span>
+        <span>結果：<strong>{{ insp.Result }}</strong></span>
+        <span>巡檢人員：{{ insp.AdminName or insp.AdminID }}</span>
+    </div>
+
+    {% if items %}
+    <table>
+        <thead>
+            <tr>
+                <th>項次</th>
+                <th>缺失說明 / 改善填報與結案</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for d in items %}
+            <tr>
+                <td>#{{ d.ItemNo }}（{{ '已結案' if d.Closed else '未結案' }}）</td>
+                <td>
+                    <form method="post"
+                        action="{{ url_for('update_deficiency_item', inspection_id=insp.InspectionID, item_no=d.ItemNo) }}"
+                        style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                        <input type="text" name="description" value="{{ d.Description }}" required placeholder="缺失說明">
+                        <label>改善日期：<input type="date" name="improve_date" value="{{ d.ImproveDate or '' }}"></label>
+                        <input type="text" name="improve_result" value="{{ d.ImproveResult or '' }}" placeholder="改善結果">
+                        <label>
+                            <input type="checkbox" name="closed" value="1" {% if d.Closed %}checked{% endif %}>
+                            已結案
+                        </label>
+                        <button type="submit">更新缺失</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p><small>目前無缺失項目。</small></p>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('add_deficiency_item', inspection_id=insp.InspectionID) }}"
+        style="margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+        <input type="text" name="description" required placeholder="新增此巡檢單的缺失項目...">
+        <button type="submit">＋ 新增缺失</button>
+    </form>
+</div>
+{% endfor %}
+{% else %}
+<p>目前尚無巡檢紀錄。</p>
+{% endif %}
+{% endblock %}

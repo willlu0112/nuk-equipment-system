@@ -294,34 +294,311 @@ def update_equipment(property_no):
 
     return redirect(url_for("equipment_list"))
 
+#巡檢與缺失改善
+ALLOWED_INSPECTION_RESULTS = ("通過", "有缺失")
 
-@app.route("/inspections")
+
+def get_equipment_options():
+    return db.query_all(
+        """
+        SELECT PropertyNo, Name, Location, Status
+        FROM EQUIPMENT
+        ORDER BY PropertyNo
+        """
+    )
+
+
+@app.route("/inspections", methods=["GET", "POST"])
 @roles_required("EQUIPMENT_ADMIN")
 def inspections_page():
-    rows = db.query_all(
+    user = current_user()
+
+    if request.method == "POST":
+        inspection_id = request.form.get("inspection_id", "").strip()
+        inspect_date = request.form.get("inspect_date", "").strip()
+        result = request.form.get("result", "").strip()
+        property_no = request.form.get("property_no", "").strip()
+        def_desc = request.form.get("def_description", "").strip()
+
+        if not all([inspection_id, inspect_date, result, property_no]):
+            flash("請完整填寫巡檢編號、巡檢日期、結果與設備。", "warning")
+            return redirect(url_for("inspections_page"))
+
+        if result not in ALLOWED_INSPECTION_RESULTS:
+            flash("巡檢結果不合法。", "danger")
+            return redirect(url_for("inspections_page"))
+
+        if result == "有缺失" and not def_desc:
+            flash("巡檢結果為「有缺失」時，請填寫第一筆缺失說明。", "warning")
+            return redirect(url_for("inspections_page"))
+
+        try:
+            with db.get_cursor(commit=True) as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO INSPECTION (InspectionID, InspectDate, Result, PropertyNo, AdminID)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (inspection_id, inspect_date, result, property_no, user["UserID"]),
+                )
+                if result == "有缺失" and def_desc:
+                    cursor.execute(
+                        """
+                        INSERT INTO DEFICIENCY_ITEM (InspectionID, ItemNo, Description, Closed)
+                        VALUES (%s, 1, %s, 0)
+                        """,
+                        (inspection_id, def_desc),
+                    )
+            flash(f"已新增巡檢紀錄「{inspection_id}」。", "success")
+        except Exception as e:
+            flash(f"新增巡檢紀錄失敗：{e}", "danger")
+
+        return redirect(url_for("inspections_page"))
+
+    inspections = db.query_all(
         """
-        SELECT i.InspectionID, i.InspectDate, i.Result, i.PropertyNo, e.Name AS EquipmentName
+        SELECT i.InspectionID, i.InspectDate, i.Result, i.PropertyNo, i.AdminID,
+               e.Name AS EquipmentName, u.Name AS AdminName
         FROM INSPECTION i
         JOIN EQUIPMENT e ON i.PropertyNo = e.PropertyNo
-        ORDER BY i.InspectDate DESC
+        LEFT JOIN USER u ON i.AdminID = u.UserID
+        ORDER BY i.InspectDate DESC, i.InspectionID DESC
         """
     )
-    return render_template("placeholder_module.html", title="設備巡檢與缺失改善", items=rows)
+
+    deficiencies = db.query_all(
+        """
+        SELECT InspectionID, ItemNo, Description, ImproveDate, ImproveResult, Closed
+        FROM DEFICIENCY_ITEM
+        ORDER BY InspectionID DESC, ItemNo ASC
+        """
+    )
+
+    def_by_insp = {}
+    for item in deficiencies:
+        def_by_insp.setdefault(item["InspectionID"], []).append(item)
+
+    return render_template(
+        "inspections.html",
+        inspections=inspections,
+        def_by_insp=def_by_insp,
+        equipment_options=get_equipment_options(),
+        results=ALLOWED_INSPECTION_RESULTS,
+    )
 
 
-@app.route("/disposals")
+@app.route("/inspections/<inspection_id>/deficiencies", methods=["POST"])
+@roles_required("EQUIPMENT_ADMIN")
+def add_deficiency_item(inspection_id):
+    description = request.form.get("description", "").strip()
+    if not description:
+        flash("請填寫缺失說明。", "warning")
+        return redirect(url_for("inspections_page"))
+
+    try:
+        with db.get_cursor(commit=True) as cursor:
+            cursor.execute(
+                "SELECT COALESCE(MAX(ItemNo), 0) + 1 AS next_no FROM DEFICIENCY_ITEM WHERE InspectionID = %s",
+                (inspection_id,),
+            )
+            next_no = cursor.fetchone()["next_no"]
+            cursor.execute(
+                """
+                INSERT INTO DEFICIENCY_ITEM (InspectionID, ItemNo, Description, Closed)
+                VALUES (%s, %s, %s, 0)
+                """,
+                (inspection_id, next_no, description),
+            )
+        flash(f"已為巡檢「{inspection_id}」新增缺失項目 #{next_no}。", "success")
+    except Exception as e:
+        flash(f"新增缺失項目失敗：{e}", "danger")
+
+    return redirect(url_for("inspections_page"))
+
+
+@app.route("/inspections/<inspection_id>/deficiencies/<int:item_no>/update", methods=["POST"])
+@roles_required("EQUIPMENT_ADMIN")
+def update_deficiency_item(inspection_id, item_no):
+    description = request.form.get("description", "").strip()
+    improve_date = request.form.get("improve_date", "").strip() or None
+    improve_result = request.form.get("improve_result", "").strip() or None
+    closed = 1 if request.form.get("closed") == "1" else 0
+
+    if not description:
+        flash("缺失說明不可為空白。", "warning")
+        return redirect(url_for("inspections_page"))
+
+    if closed == 1 and not improve_date:
+        flash("標記為已結案時，必須填寫改善日期。", "warning")
+        return redirect(url_for("inspections_page"))
+
+    try:
+        affected = db.execute_sql(
+            """
+            UPDATE DEFICIENCY_ITEM
+            SET Description = %s,
+                ImproveDate = %s,
+                ImproveResult = %s,
+                Closed = %s
+            WHERE InspectionID = %s AND ItemNo = %s
+            """,
+            (description, improve_date, improve_result, closed, inspection_id, item_no),
+        )
+        if affected:
+            flash(f"已更新巡檢「{inspection_id}」缺失項目 #{item_no}。", "success")
+        else:
+            flash("找不到該筆缺失項目。", "warning")
+    except Exception as e:
+        flash(f"更新缺失項目失敗：{e}", "danger")
+
+    return redirect(url_for("inspections_page"))
+
+#報廢申請與審核
+from datetime import date
+
+
+@app.route("/disposals", methods=["GET", "POST"])
 @roles_required("DISPOSAL_STAFF", "FACULTY_STAFF")
 def disposals_page():
+    user = current_user()
+    is_faculty = "FACULTY_STAFF" in user["roles"]
+    is_disposal_staff = "DISPOSAL_STAFF" in user["roles"]
+
+    if request.method == "POST":
+        if not is_faculty:
+            flash("只有教職員可以提出報廢申請。", "danger")
+            return redirect(url_for("disposals_page"))
+
+        application_id = request.form.get("application_id", "").strip()
+        apply_date = request.form.get("apply_date", "").strip() or date.today().isoformat()
+        property_no = request.form.get("property_no", "").strip()
+
+        if not all([application_id, apply_date, property_no]):
+            flash("請填寫申請單號、申請日期與欲報廢的設備。", "warning")
+            return redirect(url_for("disposals_page"))
+
+        existing_pending = db.query_one(
+            "SELECT ApplicationID FROM DISPOSAL_APP WHERE PropertyNo = %s AND Status = '待審'",
+            (property_no,),
+        )
+        if existing_pending:
+            flash(f"設備「{property_no}」目前已有待審中的報廢申請（{existing_pending['ApplicationID']}）。", "warning")
+            return redirect(url_for("disposals_page"))
+
+        try:
+            with db.get_cursor(commit=True) as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO DISPOSAL_APP (
+                        ApplicationID, ApplyDate, ReviewDate, RejectReason,
+                        Status, ApplicantID, ReviewerID, PropertyNo
+                    ) VALUES (%s, %s, NULL, NULL, '待審', %s, NULL, %s)
+                    """,
+                    (application_id, apply_date, user["UserID"], property_no),
+                )
+                cursor.execute(
+                    "UPDATE EQUIPMENT SET Status = '報廢申請中' WHERE PropertyNo = %s AND Status <> '已報廢'",
+                    (property_no,),
+                )
+            flash(f"已送出報廢申請「{application_id}」。", "success")
+        except Exception as e:
+            flash(f"送出報廢申請失敗：{e}", "danger")
+
+        return redirect(url_for("disposals_page"))
+
     rows = db.query_all(
         """
-        SELECT d.ApplicationID, d.ApplyDate, d.Status, d.PropertyNo, e.Name AS EquipmentName, u.Name AS ApplicantName
+        SELECT d.ApplicationID, d.ApplyDate, d.ReviewDate, d.RejectReason,
+               d.Status, d.ApplicantID, d.ReviewerID, d.PropertyNo,
+               e.Name AS EquipmentName, e.Location AS EquipmentLocation,
+               u_app.Name AS ApplicantName, u_rev.Name AS ReviewerName
         FROM DISPOSAL_APP d
         JOIN EQUIPMENT e ON d.PropertyNo = e.PropertyNo
-        LEFT JOIN USER u ON d.ApplicantID = u.UserID
-        ORDER BY d.ApplyDate DESC
+        LEFT JOIN USER u_app ON d.ApplicantID = u_app.UserID
+        LEFT JOIN USER u_rev ON d.ReviewerID = u_rev.UserID
+        ORDER BY d.ApplyDate DESC, d.ApplicationID DESC
         """
     )
-    return render_template("placeholder_module.html", title="報廢申請與審核", items=rows)
+
+    available_equipment = db.query_all(
+        """
+        SELECT e.PropertyNo, e.Name, e.Location, e.Status
+        FROM EQUIPMENT e
+        WHERE e.Status <> '已報廢'
+          AND NOT EXISTS (
+              SELECT 1 FROM DISPOSAL_APP d
+              WHERE d.PropertyNo = e.PropertyNo AND d.Status = '待審'
+          )
+        ORDER BY e.PropertyNo
+        """
+    )
+
+    return render_template(
+        "disposals.html",
+        items=rows,
+        is_faculty=is_faculty,
+        is_disposal_staff=is_disposal_staff,
+        available_equipment=available_equipment,
+        today=date.today().isoformat(),
+    )
+
+
+@app.route("/disposals/<application_id>/review", methods=["POST"])
+@roles_required("DISPOSAL_STAFF")
+def review_disposal(application_id):
+    user = current_user()
+    decision = request.form.get("decision", "").strip()
+    reject_reason = request.form.get("reject_reason", "").strip() or None
+    review_date = date.today().isoformat()
+
+    if decision not in ("同意", "駁回"):
+        flash("審核結果不合法。", "danger")
+        return redirect(url_for("disposals_page"))
+
+    if decision == "駁回" and not reject_reason:
+        flash("駁回報廢申請時，必須填寫駁回原因。", "warning")
+        return redirect(url_for("disposals_page"))
+
+    app_row = db.query_one(
+        "SELECT ApplicationID, PropertyNo, Status FROM DISPOSAL_APP WHERE ApplicationID = %s",
+        (application_id,),
+    )
+    if not app_row:
+        flash("找不到該筆報廢申請。", "warning")
+        return redirect(url_for("disposals_page"))
+
+    if app_row["Status"] != "待審":
+        flash("此報廢申請已完成審核，無法重複操作。", "warning")
+        return redirect(url_for("disposals_page"))
+
+    try:
+        with db.get_cursor(commit=True) as cursor:
+            cursor.execute(
+                """
+                UPDATE DISPOSAL_APP
+                SET Status = %s,
+                    ReviewerID = %s,
+                    ReviewDate = %s,
+                    RejectReason = %s
+                WHERE ApplicationID = %s
+                """,
+                (decision, user["UserID"], review_date, reject_reason if decision == "駁回" else None, application_id),
+            )
+            if decision == "同意":
+                cursor.execute(
+                    "UPDATE EQUIPMENT SET Status = '已報廢' WHERE PropertyNo = %s",
+                    (app_row["PropertyNo"],),
+                )
+            elif decision == "駁回":
+                cursor.execute(
+                    "UPDATE EQUIPMENT SET Status = '使用中' WHERE PropertyNo = %s AND Status = '報廢申請中'",
+                    (app_row["PropertyNo"],),
+                )
+        flash(f"已完成報廢申請「{application_id}」審核（{decision}）。", "success")
+    except Exception as e:
+        flash(f"審核失敗：{e}", "danger")
+
+    return redirect(url_for("disposals_page"))
 
 
 if __name__ == "__main__":

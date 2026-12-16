@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}報廢申請與審核 - 高大設備管理系統{% endblock %}
+{% block content %}
+<h2>報廢申請與審核</h2>
+
+{% if is_faculty %}
+<details open style="border: 1px solid #ddd; padding: 12px; border-radius: 6px; margin-bottom: 20px;">
+    <summary style="cursor: pointer; font-weight: bold;">＋ 新增報廢申請</summary>
+    <form method="post" style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 10px; align-items: end;">
+        <div>
+            <label>申請單號 *</label><br>
+            <input type="text" name="application_id" required placeholder="例如 DISP-002">
+        </div>
+        <div>
+            <label>申請日期 *</label><br>
+            <input type="date" name="apply_date" value="{{ today }}" required>
+        </div>
+        <div>
+            <label>申請報廢設備 *</label><br>
+            <select name="property_no" required>
+                {% for eq in available_equipment %}
+                <option value="{{ eq.PropertyNo }}">{{ eq.PropertyNo }} - {{ eq.Name }}（{{ eq.Status }}）</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div>
+            <button type="submit">送出申請</button>
+        </div>
+    </form>
+</details>
+{% endif %}
+
+{% if items %}
+<table>
+    <thead>
+        <tr>
+            <th>申請單號</th>
+            <th>申請日期</th>
+            <th>財產編號</th>
+            <th>設備名稱</th>
+            <th>申請人</th>
+            <th>審核狀態</th>
+            <th>審核日期</th>
+            <th>審核人員</th>
+            <th>駁回原因</th>
+            {% if is_disposal_staff %}<th>審核操作</th>{% endif %}
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in items %}
+        <tr>
+            <td>{{ row.ApplicationID }}</td>
+            <td>{{ row.ApplyDate }}</td>
+            <td>{{ row.PropertyNo }}</td>
+            <td>{{ row.EquipmentName }}</td>
+            <td>{{ row.ApplicantName or row.ApplicantID }}</td>
+            <td><strong>{{ row.Status }}</strong></td>
+            <td>{{ row.ReviewDate or "-" }}</td>
+            <td>{{ row.ReviewerName or row.ReviewerID or "-" }}</td>
+            <td>{{ row.RejectReason or "-" }}</td>
+            {% if is_disposal_staff %}
+            <td>
+                {% if row.Status == '待審' %}
+                <form method="post" action="{{ url_for('review_disposal', application_id=row.ApplicationID) }}"
+                    style="display: flex; flex-direction: column; gap: 6px;">
+                    <input type="text" name="reject_reason" placeholder="若駁回請填寫原因">
+                    <div style="display: flex; gap: 6px;">
+                        <button type="submit" name="decision" value="同意">同意</button>
+                        <button type="submit" name="decision" value="駁回">駁回</button>
+                    </div>
+                </form>
+                {% else %}
+                <span>已審核</span>
+                {% endif %}
+            </td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p>目前尚無報廢申請紀錄。</p>
+{% endif %}
+{% endblock %}
